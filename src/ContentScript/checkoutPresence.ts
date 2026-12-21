@@ -2,7 +2,15 @@ import { VENTRATA_PAGE_MARKER_ATTRIBUTES, hasVentrataPageMarkers } from "../chec
 import type { AppMessage } from "../types";
 import { hasVentrataCheckoutScript } from "./helpers";
 
-let checkoutPresenceObserver: MutationObserver | null = null;
+// Keep the observer on the window: module state does not survive content script reinjection.
+function getCheckoutPresenceObserver() {
+  return window.VentrataInjector?.checkoutPresenceObserver;
+}
+
+function setCheckoutPresenceObserver(observer: MutationObserver | undefined) {
+  window.VentrataInjector ??= { contentScriptInjected: false };
+  window.VentrataInjector.checkoutPresenceObserver = observer;
+}
 
 function syncCheckoutScriptPresence() {
   void chrome.runtime
@@ -19,24 +27,25 @@ function syncCheckoutScriptPresence() {
 
 function observeCheckoutScriptPresence() {
   if (hasVentrataPageMarkers(document)) {
-    checkoutPresenceObserver?.disconnect();
-    checkoutPresenceObserver = null;
+    getCheckoutPresenceObserver()?.disconnect();
+    setCheckoutPresenceObserver(undefined);
     return;
   }
 
-  if (checkoutPresenceObserver) {
+  if (getCheckoutPresenceObserver()) {
     return;
   }
 
-  checkoutPresenceObserver = new MutationObserver(() => {
+  const checkoutPresenceObserver = new MutationObserver(() => {
     if (!hasVentrataPageMarkers(document)) {
       return;
     }
 
     syncCheckoutScriptPresence();
-    checkoutPresenceObserver?.disconnect();
-    checkoutPresenceObserver = null;
+    checkoutPresenceObserver.disconnect();
+    setCheckoutPresenceObserver(undefined);
   });
+  setCheckoutPresenceObserver(checkoutPresenceObserver);
 
   checkoutPresenceObserver.observe(document.documentElement, {
     childList: true,

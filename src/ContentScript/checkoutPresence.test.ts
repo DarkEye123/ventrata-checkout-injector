@@ -15,6 +15,7 @@ describe("checkout presence sync", () => {
     vi.resetModules();
     vi.clearAllMocks();
     document.body.innerHTML = "";
+    window.VentrataInjector = { contentScriptInjected: true };
     globalThis.MutationObserver = OriginalMutationObserver;
     runtimeSendMessageMock = vi.fn(async () => undefined);
 
@@ -71,7 +72,7 @@ describe("checkout presence sync", () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it("does not register duplicate observers across repeated init calls", async () => {
+  it("does not register duplicate observers across content script reinjections", async () => {
     const observeMock = vi.fn();
     const disconnectMock = vi.fn();
     const mutationObserverConstructorMock = vi.fn(function (this: MutationObserver) {
@@ -84,10 +85,13 @@ describe("checkout presence sync", () => {
     globalThis.MutationObserver =
       mutationObserverConstructorMock as unknown as typeof MutationObserver;
 
-    const { initCheckoutPresenceSync } = await import("./checkoutPresence");
+    const firstInjection = await import("./checkoutPresence");
+    firstInjection.initCheckoutPresenceSync();
 
-    initCheckoutPresenceSync();
-    initCheckoutPresenceSync();
+    // Each reinjection runs a fresh IIFE bundle, so module state does not survive it.
+    vi.resetModules();
+    const secondInjection = await import("./checkoutPresence");
+    secondInjection.initCheckoutPresenceSync();
 
     expect(runtimeSendMessageMock).toHaveBeenCalledTimes(2);
     expect(mutationObserverConstructorMock).toHaveBeenCalledTimes(1);
