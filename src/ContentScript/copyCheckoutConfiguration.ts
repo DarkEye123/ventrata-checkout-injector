@@ -6,7 +6,7 @@ const IS_MAC_PLATFORM = (navigator.userAgentData?.platform ?? navigator.platform
 const LEFT_MOUSE_BUTTON = 0;
 const RIGHT_MOUSE_BUTTON = 2;
 
-let latestContextMenuInitialConfiguration: string | undefined;
+let latestContextMenuCopyValue: string | undefined;
 
 function getCheckoutHostElement(path: EventTarget[]) {
   return path.find(
@@ -15,11 +15,7 @@ function getCheckoutHostElement(path: EventTarget[]) {
   );
 }
 
-function getInitialConfigurationAttributeValue(checkoutHostElement: HTMLElement | undefined) {
-  if (!checkoutHostElement) {
-    return undefined;
-  }
-
+function getInitialConfigurationAttributeValue(checkoutHostElement: HTMLElement) {
   const initialConfiguration =
     checkoutHostElement.dataset.initialConfiguration ??
     checkoutHostElement.getAttribute("initial-configuration");
@@ -27,8 +23,26 @@ function getInitialConfigurationAttributeValue(checkoutHostElement: HTMLElement 
   return initialConfiguration ?? undefined;
 }
 
-function resolveCheckoutInitialConfiguration(event: MouseEvent) {
-  return getInitialConfigurationAttributeValue(getCheckoutHostElement(event.composedPath()));
+/**
+ * Returns undefined when the event is outside a checkout element, so there is nothing to copy.
+ * A checkout element without a configuration intentionally gives the literal string "undefined".
+ */
+function resolveCheckoutCopyValue(event: MouseEvent) {
+  const checkoutHostElement = getCheckoutHostElement(event.composedPath());
+  if (!checkoutHostElement) {
+    return undefined;
+  }
+
+  return String(getInitialConfigurationAttributeValue(checkoutHostElement));
+}
+
+function isContextMenuEvent(event: MouseEvent) {
+  if (event.button === RIGHT_MOUSE_BUTTON) {
+    return true;
+  }
+
+  // Chrome on macOS reports control+click, which opens the context menu, as a left click.
+  return IS_MAC_PLATFORM && event.button === LEFT_MOUSE_BUTTON && event.ctrlKey;
 }
 
 function isModifierShortcutCopyEvent(event: MouseEvent) {
@@ -90,14 +104,14 @@ async function writeToClipboard(value: string) {
   throw new Error("Clipboard write failed");
 }
 
-/**
- * Intentionally keeps copy behavior value-driven only. When no checkout configuration
- * is resolved, the function copies the literal string "undefined" instead of skipping.
- */
-async function copyCheckoutConfigurationValue(initialConfiguration?: string) {
+async function copyCheckoutConfigurationValue(copyValue: string | undefined) {
+  if (copyValue === undefined) {
+    return;
+  }
+
   try {
     await waitForDocumentFocus();
-    await writeToClipboard(String(initialConfiguration));
+    await writeToClipboard(copyValue);
     console.info("Ventrata Injector::configuration copied successfully");
   } catch (error) {
     console.warn("Ventrata Injector::configuration copy failed", error);
@@ -105,11 +119,11 @@ async function copyCheckoutConfigurationValue(initialConfiguration?: string) {
 }
 
 function rememberContextMenuCheckoutConfiguration(event: MouseEvent) {
-  if (event.button !== RIGHT_MOUSE_BUTTON) {
+  if (!isContextMenuEvent(event)) {
     return;
   }
 
-  latestContextMenuInitialConfiguration = resolveCheckoutInitialConfiguration(event);
+  latestContextMenuCopyValue = resolveCheckoutCopyValue(event);
 }
 
 function handleModifierShortcutCopy(event: MouseEvent) {
@@ -117,18 +131,17 @@ function handleModifierShortcutCopy(event: MouseEvent) {
     return false;
   }
 
-  void copyCheckoutConfigurationValue(resolveCheckoutInitialConfiguration(event));
+  void copyCheckoutConfigurationValue(resolveCheckoutCopyValue(event));
   return true;
 }
 
 function copyLatestCheckoutConfiguration() {
-  void copyCheckoutConfigurationValue(latestContextMenuInitialConfiguration);
+  void copyCheckoutConfigurationValue(latestContextMenuCopyValue);
 }
 
 export {
   copyLatestCheckoutConfiguration,
-  getInitialConfigurationAttributeValue,
   handleModifierShortcutCopy,
   rememberContextMenuCheckoutConfiguration,
-  resolveCheckoutInitialConfiguration,
+  resolveCheckoutCopyValue,
 };

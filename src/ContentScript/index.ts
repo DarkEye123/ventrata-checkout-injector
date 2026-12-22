@@ -7,8 +7,6 @@ import {
 } from "./copyCheckoutConfiguration";
 import { initCheckoutPresenceSync } from "./checkoutPresence";
 
-const RIGHT_MOUSE_BUTTON = 2;
-
 function messageHandler(message: AppMessage) {
   switch (message.name) {
     case "app-state": {
@@ -51,11 +49,7 @@ function init() {
   window.addEventListener(
     "mousedown",
     (event) => {
-      if (event.button === RIGHT_MOUSE_BUTTON) {
-        rememberContextMenuCheckoutConfiguration(event);
-        return;
-      }
-
+      rememberContextMenuCheckoutConfiguration(event);
       handleModifierShortcutCopy(event);
     },
     true,

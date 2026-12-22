@@ -23,6 +23,25 @@ function dispatchMouseEvent(options: MouseEventInit & { path: EventTarget[] }) {
   return event;
 }
 
+function createCheckoutPath(initialConfiguration?: string): EventTarget[] {
+  const checkoutHost = document.createElement("ventrata-checkout-element");
+  if (initialConfiguration !== undefined) {
+    checkoutHost.dataset.initialConfiguration = initialConfiguration;
+  }
+  const originButton = document.createElement("button");
+  checkoutHost.append(originButton);
+  document.body.append(checkoutHost);
+
+  return [originButton, checkoutHost, document.body, document.documentElement, document];
+}
+
+function createPathOutsideCheckout(): EventTarget[] {
+  const link = document.createElement("a");
+  document.body.append(link);
+
+  return [link, document.body, document.documentElement, document];
+}
+
 async function importCopyModule(platform = "Win32", userAgentDataPlatform?: string) {
   vi.resetModules();
 
@@ -43,9 +62,11 @@ describe("copy checkout configuration", () => {
   let execCommandMock: ReturnType<typeof vi.fn>;
   let infoSpy: ReturnType<typeof vi.spyOn>;
   let warnSpy: ReturnType<typeof vi.spyOn>;
+  let copiedValues: string[];
 
   beforeEach(() => {
     vi.clearAllMocks();
+    copiedValues = [];
     document.body.innerHTML = "";
 
     Object.defineProperty(document, "hasFocus", {
@@ -57,7 +78,7 @@ describe("copy checkout configuration", () => {
       const copyEvent = new Event("copy", { bubbles: true, cancelable: true }) as ClipboardEvent;
       Object.defineProperty(copyEvent, "clipboardData", {
         value: {
-          setData: vi.fn(),
+          setData: (_format: string, value: string) => copiedValues.push(value),
         },
       });
       document.dispatchEvent(copyEvent);
@@ -105,24 +126,79 @@ describe("copy checkout configuration", () => {
     expect(infoSpy).toHaveBeenCalledWith("Ventrata Injector::configuration copied successfully");
   });
 
-  it("copies undefined when the remembered target is outside checkout", async () => {
+  it("copies undefined when the checkout element has no configuration", async () => {
     const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
       await importCopyModule();
-    const regularDiv = document.createElement("div");
-    document.body.append(regularDiv);
 
     rememberContextMenuCheckoutConfiguration(
-      dispatchMouseEvent({
-        button: 2,
-        path: [regularDiv, document.body, document.documentElement, document],
-      }),
+      dispatchMouseEvent({ button: 2, path: createCheckoutPath() }),
     );
-
     copyLatestCheckoutConfiguration();
     await flushPromises();
 
-    expect(execCommandMock).toHaveBeenCalledWith("copy");
-    expect(infoSpy).toHaveBeenCalledWith("Ventrata Injector::configuration copied successfully");
+    expect(copiedValues).toEqual(["undefined"]);
+  });
+
+  it("copies nothing when the latest right-click is outside checkout", async () => {
+    const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
+      await importCopyModule();
+
+    rememberContextMenuCheckoutConfiguration(
+      dispatchMouseEvent({ button: 2, path: createCheckoutPath('{"env":"test"}') }),
+    );
+    rememberContextMenuCheckoutConfiguration(
+      dispatchMouseEvent({ button: 2, path: createPathOutsideCheckout() }),
+    );
+    copyLatestCheckoutConfiguration();
+    await flushPromises();
+
+    expect(copiedValues).toEqual([]);
+    expect(writeTextMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { platform: "Win32", modifier: { ctrlKey: true } },
+    { platform: "MacIntel", modifier: { metaKey: true } },
+  ])(
+    "copies nothing on modifier+left click outside checkout on $platform",
+    async ({ platform, modifier }) => {
+      const { handleModifierShortcutCopy } = await importCopyModule(platform);
+
+      handleModifierShortcutCopy(
+        dispatchMouseEvent({ button: 0, ...modifier, path: createPathOutsideCheckout() }),
+      );
+      await flushPromises();
+
+      expect(copiedValues).toEqual([]);
+      expect(writeTextMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the copied configuration when a reinjected instance also gets the copy message", async () => {
+    const firstInstance = await importCopyModule();
+    firstInstance.rememberContextMenuCheckoutConfiguration(
+      dispatchMouseEvent({ button: 2, path: createCheckoutPath('{"env":"test"}') }),
+    );
+    const reinjectedInstance = await importCopyModule();
+
+    firstInstance.copyLatestCheckoutConfiguration();
+    reinjectedInstance.copyLatestCheckoutConfiguration();
+    await flushPromises();
+
+    expect(copiedValues).toEqual(['{"env":"test"}']);
+  });
+
+  it("remembers the target of a control+click on mac platforms", async () => {
+    const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
+      await importCopyModule("MacIntel", "macOS");
+
+    rememberContextMenuCheckoutConfiguration(
+      dispatchMouseEvent({ button: 0, ctrlKey: true, path: createCheckoutPath('{"env":"mac"}') }),
+    );
+    copyLatestCheckoutConfiguration();
+    await flushPromises();
+
+    expect(copiedValues).toEqual(['{"env":"mac"}']);
   });
 
   it("copies immediately on ctrl+left click on non-mac platforms", async () => {
@@ -168,14 +244,14 @@ describe("copy checkout configuration", () => {
   });
 
   it("reads the legacy initial-configuration attribute", async () => {
-    const { resolveCheckoutInitialConfiguration } = await importCopyModule();
+    const { resolveCheckoutCopyValue } = await importCopyModule();
     const checkoutHost = document.createElement("ventrata-checkout-element");
     checkoutHost.setAttribute("initial-configuration", '{"env":"legacy"}');
     const originButton = document.createElement("button");
     checkoutHost.append(originButton);
     document.body.append(checkoutHost);
 
-    const configuration = resolveCheckoutInitialConfiguration(
+    const configuration = resolveCheckoutCopyValue(
       dispatchMouseEvent({
         button: 2,
         path: [originButton, checkoutHost, document.body, document.documentElement, document],
@@ -187,12 +263,16 @@ describe("copy checkout configuration", () => {
 
   it("falls back to navigator.clipboard when execCommand does not complete the copy", async () => {
     execCommandMock.mockReturnValue(false);
-    const { copyLatestCheckoutConfiguration } = await importCopyModule();
+    const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
+      await importCopyModule();
 
+    rememberContextMenuCheckoutConfiguration(
+      dispatchMouseEvent({ button: 2, path: createCheckoutPath('{"env":"test"}') }),
+    );
     copyLatestCheckoutConfiguration();
     await flushPromises();
 
-    expect(writeTextMock).toHaveBeenCalledWith("undefined");
+    expect(writeTextMock).toHaveBeenCalledWith('{"env":"test"}');
     expect(warnSpy).not.toHaveBeenCalled();
   });
 });

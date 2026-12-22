@@ -32,13 +32,13 @@ It also supports a direct copy shortcut on the page:
 
 Use either action on an element inside a checkout widget:
 
-- right click, then select `Ventrata Checkout Injector` -> `Copy configuration`
+- right click (on macOS also `Control + click`), then select `Ventrata Checkout Injector` -> `Copy configuration`
 - Windows: `Ctrl + left click`
 - macOS: `Command + left click`
 
 The extension copies the exact `data-initial-configuration` value from the nearest enclosing `ventrata-checkout-element`.
 
-If no checkout configuration is resolved for the triggered action, the extension intentionally copies the literal string `"undefined"` instead of skipping the copy.
+If the `ventrata-checkout-element` has no configuration, the extension intentionally copies the literal string `"undefined"`. If the click is outside a `ventrata-checkout-element`, the extension copies nothing and does not change the clipboard.
 
 The context-menu entry is intended for pages that expose Ventrata checkout markers, such as:
 
