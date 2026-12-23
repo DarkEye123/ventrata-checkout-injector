@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import type { AppMessage } from "../types";
 
 const initCheckoutPresenceSyncMock = vi.fn();
 const rememberContextMenuCheckoutConfigurationMock = vi.fn();
@@ -24,11 +25,15 @@ vi.mock("./appState", () => ({
 
 describe("content script bootstrap", () => {
   let addEventListenerSpy: MockInstance<typeof window.addEventListener>;
+  let portDisconnectListeners: Array<() => void>;
+  let runtimeMessageListeners: Array<(message: AppMessage) => void>;
 
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
     addEventListenerSpy = vi.spyOn(window, "addEventListener");
+    portDisconnectListeners = [];
+    runtimeMessageListeners = [];
 
     Object.assign(window, {
       VentrataInjector: undefined,
@@ -42,11 +47,15 @@ describe("content script bootstrap", () => {
               addListener: vi.fn(),
             },
             onDisconnect: {
-              addListener: vi.fn(),
+              addListener: vi.fn((listener: () => void) => {
+                portDisconnectListeners.push(listener);
+              }),
             },
           })),
           onMessage: {
-            addListener: vi.fn(),
+            addListener: vi.fn((listener: (message: AppMessage) => void) => {
+              runtimeMessageListeners.push(listener);
+            }),
           },
         },
       },
@@ -84,5 +93,20 @@ describe("content script bootstrap", () => {
     window.dispatchEvent(event);
 
     expect(rememberContextMenuCheckoutConfigurationMock).toHaveBeenCalledExactlyOnceWith(event);
+  });
+
+  it("does not start a second instance when it is reinjected after the service worker stops", async () => {
+    await import("./index");
+    portDisconnectListeners.forEach((listener) => listener());
+    vi.resetModules();
+    await import("./index");
+
+    window.dispatchEvent(new MouseEvent("mousedown", { button: 2 }));
+    runtimeMessageListeners.forEach((listener) =>
+      listener({ name: "copy-checkout-configuration" }),
+    );
+
+    expect(rememberContextMenuCheckoutConfigurationMock).toHaveBeenCalledTimes(1);
+    expect(copyLatestCheckoutConfigurationMock).toHaveBeenCalledTimes(1);
   });
 });

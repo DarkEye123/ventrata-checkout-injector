@@ -25,6 +25,7 @@ function messageHandler(message: AppMessage) {
 }
 
 function init() {
+  // This instance stays active when Chrome stops the idle service worker, so its port can disconnect.
   if (window.VentrataInjector?.contentScriptInjected) {
     initCheckoutPresenceSync();
     return;
@@ -56,14 +57,6 @@ function init() {
   );
 
   port.onMessage.addListener(messageHandler);
-
-  port.onDisconnect.addListener(() => {
-    console.log("Ventrata Injector::content script disconnected");
-    window.VentrataInjector = window.VentrataInjector ?? {
-      contentScriptInjected: false,
-    };
-    window.VentrataInjector.contentScriptInjected = false;
-  });
 }
 
 init();

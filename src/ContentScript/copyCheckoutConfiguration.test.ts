@@ -2,10 +2,13 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const flushPromises = async () => {
-  await Promise.resolve();
-  await Promise.resolve();
-};
+const showToastMock = vi.fn();
+
+vi.mock("./toast", () => ({
+  showToast: showToastMock,
+}));
+
+const flushPromises = () => new Promise((resolve) => setTimeout(resolve));
 
 function dispatchMouseEvent(options: MouseEventInit & { path: EventTarget[] }) {
   const event = new MouseEvent("mousedown", {
@@ -124,20 +127,38 @@ describe("copy checkout configuration", () => {
     expect(execCommandMock).toHaveBeenCalledWith("copy");
     expect(writeTextMock).not.toHaveBeenCalled();
     expect(infoSpy).toHaveBeenCalledWith("Ventrata Injector::configuration copied successfully");
-  });
-
-  it("copies undefined when the checkout element has no configuration", async () => {
-    const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
-      await importCopyModule();
-
-    rememberContextMenuCheckoutConfiguration(
-      dispatchMouseEvent({ button: 2, path: createCheckoutPath() }),
+    expect(showToastMock).toHaveBeenCalledExactlyOnceWith(
+      "Checkout configuration copied",
+      "success",
     );
-    copyLatestCheckoutConfiguration();
-    await flushPromises();
-
-    expect(copiedValues).toEqual(["undefined"]);
   });
+
+  it.each([
+    { name: "no configuration", initialConfiguration: undefined },
+    { name: "an empty configuration", initialConfiguration: "" },
+  ])(
+    "copies nothing and shows an error when the checkout element has $name",
+    async ({ initialConfiguration }) => {
+      const {
+        handleModifierShortcutCopy,
+        rememberContextMenuCheckoutConfiguration,
+        copyLatestCheckoutConfiguration,
+      } = await importCopyModule();
+      const path = createCheckoutPath(initialConfiguration);
+
+      rememberContextMenuCheckoutConfiguration(dispatchMouseEvent({ button: 2, path }));
+      copyLatestCheckoutConfiguration();
+      handleModifierShortcutCopy(dispatchMouseEvent({ button: 0, ctrlKey: true, path }));
+      await flushPromises();
+
+      expect(copiedValues).toEqual([]);
+      expect(writeTextMock).not.toHaveBeenCalled();
+      expect(showToastMock.mock.calls).toEqual([
+        ["This checkout has no configuration to copy", "error"],
+        ["This checkout has no configuration to copy", "error"],
+      ]);
+    },
+  );
 
   it("copies nothing when the latest right-click is outside checkout", async () => {
     const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
@@ -154,6 +175,10 @@ describe("copy checkout configuration", () => {
 
     expect(copiedValues).toEqual([]);
     expect(writeTextMock).not.toHaveBeenCalled();
+    expect(showToastMock).toHaveBeenCalledExactlyOnceWith(
+      "Right-click inside a checkout to copy its configuration",
+      "error",
+    );
   });
 
   it.each([
@@ -171,22 +196,9 @@ describe("copy checkout configuration", () => {
 
       expect(copiedValues).toEqual([]);
       expect(writeTextMock).not.toHaveBeenCalled();
+      expect(showToastMock).not.toHaveBeenCalled();
     },
   );
-
-  it("keeps the copied configuration when a reinjected instance also gets the copy message", async () => {
-    const firstInstance = await importCopyModule();
-    firstInstance.rememberContextMenuCheckoutConfiguration(
-      dispatchMouseEvent({ button: 2, path: createCheckoutPath('{"env":"test"}') }),
-    );
-    const reinjectedInstance = await importCopyModule();
-
-    firstInstance.copyLatestCheckoutConfiguration();
-    reinjectedInstance.copyLatestCheckoutConfiguration();
-    await flushPromises();
-
-    expect(copiedValues).toEqual(['{"env":"test"}']);
-  });
 
   it("remembers the target of a control+click on mac platforms", async () => {
     const { rememberContextMenuCheckoutConfiguration, copyLatestCheckoutConfiguration } =
@@ -243,22 +255,15 @@ describe("copy checkout configuration", () => {
     expect(execCommandMock).toHaveBeenCalledWith("copy");
   });
 
-  it("reads the legacy initial-configuration attribute", async () => {
-    const { resolveCheckoutCopyValue } = await importCopyModule();
-    const checkoutHost = document.createElement("ventrata-checkout-element");
-    checkoutHost.setAttribute("initial-configuration", '{"env":"legacy"}');
-    const originButton = document.createElement("button");
-    checkoutHost.append(originButton);
-    document.body.append(checkoutHost);
+  it("copies the legacy initial-configuration attribute", async () => {
+    const { handleModifierShortcutCopy } = await importCopyModule();
+    const path = createCheckoutPath();
+    (path[1] as HTMLElement).setAttribute("initial-configuration", '{"env":"legacy"}');
 
-    const configuration = resolveCheckoutCopyValue(
-      dispatchMouseEvent({
-        button: 2,
-        path: [originButton, checkoutHost, document.body, document.documentElement, document],
-      }),
-    );
+    handleModifierShortcutCopy(dispatchMouseEvent({ button: 0, ctrlKey: true, path }));
+    await flushPromises();
 
-    expect(configuration).toBe('{"env":"legacy"}');
+    expect(copiedValues).toEqual(['{"env":"legacy"}']);
   });
 
   it("falls back to navigator.clipboard when execCommand does not complete the copy", async () => {
@@ -274,5 +279,26 @@ describe("copy checkout configuration", () => {
 
     expect(writeTextMock).toHaveBeenCalledWith('{"env":"test"}');
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it("shows an error when the browser refuses the copy", async () => {
+    execCommandMock.mockReturnValue(false);
+    writeTextMock.mockRejectedValue(new Error("Denied"));
+    const { handleModifierShortcutCopy } = await importCopyModule();
+
+    handleModifierShortcutCopy(
+      dispatchMouseEvent({
+        button: 0,
+        ctrlKey: true,
+        path: createCheckoutPath('{"env":"test"}'),
+      }),
+    );
+    await flushPromises();
+
+    expect(warnSpy).toHaveBeenCalled();
+    expect(showToastMock).toHaveBeenCalledExactlyOnceWith(
+      "The browser refused to copy the checkout configuration",
+      "error",
+    );
   });
 });

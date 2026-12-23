@@ -38,7 +38,12 @@ Use either action on an element inside a checkout widget:
 
 The extension copies the exact `data-initial-configuration` value from the nearest enclosing `ventrata-checkout-element`.
 
-If the `ventrata-checkout-element` has no configuration, the extension intentionally copies the literal string `"undefined"`. If the click is outside a `ventrata-checkout-element`, the extension copies nothing and does not change the clipboard.
+The extension shows the result as a short message on the page:
+
+- Green: the configuration is in the clipboard.
+- Red: the extension copied nothing and did not change the clipboard. The message tells the reason.
+
+A shortcut click outside a `ventrata-checkout-element` copies nothing and shows no message.
 
 The context-menu entry is intended for pages that expose Ventrata checkout markers, such as:
 

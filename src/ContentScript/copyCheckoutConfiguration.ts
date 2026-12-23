@@ -1,4 +1,5 @@
 import { VENTRATA_CHECKOUT_ELEMENT_TAG } from "../checkoutMarkers";
+import { showToast } from "./toast";
 
 const IS_MAC_PLATFORM = (navigator.userAgentData?.platform ?? navigator.platform)
   .toLowerCase()
@@ -6,7 +7,9 @@ const IS_MAC_PLATFORM = (navigator.userAgentData?.platform ?? navigator.platform
 const LEFT_MOUSE_BUTTON = 0;
 const RIGHT_MOUSE_BUTTON = 2;
 
-let latestContextMenuCopyValue: string | undefined;
+type CopyTarget = { initialConfiguration: string | null };
+
+let latestContextMenuCopyTarget: CopyTarget | undefined;
 
 function getCheckoutHostElement(path: EventTarget[]) {
   return path.find(
@@ -16,24 +19,21 @@ function getCheckoutHostElement(path: EventTarget[]) {
 }
 
 function getInitialConfigurationAttributeValue(checkoutHostElement: HTMLElement) {
-  const initialConfiguration =
+  return (
     checkoutHostElement.dataset.initialConfiguration ??
-    checkoutHostElement.getAttribute("initial-configuration");
-
-  return initialConfiguration ?? undefined;
+    checkoutHostElement.getAttribute("initial-configuration")
+  );
 }
 
-/**
- * Returns undefined when the event is outside a checkout element, so there is nothing to copy.
- * A checkout element without a configuration intentionally gives the literal string "undefined".
- */
-function resolveCheckoutCopyValue(event: MouseEvent) {
+/** Returns undefined when the event is outside a checkout element. */
+function resolveCopyTarget(event: MouseEvent): CopyTarget | undefined {
   const checkoutHostElement = getCheckoutHostElement(event.composedPath());
-  if (!checkoutHostElement) {
-    return undefined;
-  }
 
-  return String(getInitialConfigurationAttributeValue(checkoutHostElement));
+  return (
+    checkoutHostElement && {
+      initialConfiguration: getInitialConfigurationAttributeValue(checkoutHostElement),
+    }
+  );
 }
 
 function isContextMenuEvent(event: MouseEvent) {
@@ -104,17 +104,20 @@ async function writeToClipboard(value: string) {
   throw new Error("Clipboard write failed");
 }
 
-async function copyCheckoutConfigurationValue(copyValue: string | undefined) {
-  if (copyValue === undefined) {
+async function copyCheckoutConfiguration({ initialConfiguration }: CopyTarget) {
+  if (!initialConfiguration) {
+    showToast("This checkout has no configuration to copy", "error");
     return;
   }
 
   try {
     await waitForDocumentFocus();
-    await writeToClipboard(copyValue);
+    await writeToClipboard(initialConfiguration);
     console.info("Ventrata Injector::configuration copied successfully");
+    showToast("Checkout configuration copied", "success");
   } catch (error) {
     console.warn("Ventrata Injector::configuration copy failed", error);
+    showToast("The browser refused to copy the checkout configuration", "error");
   }
 }
 
@@ -123,7 +126,7 @@ function rememberContextMenuCheckoutConfiguration(event: MouseEvent) {
     return;
   }
 
-  latestContextMenuCopyValue = resolveCheckoutCopyValue(event);
+  latestContextMenuCopyTarget = resolveCopyTarget(event);
 }
 
 function handleModifierShortcutCopy(event: MouseEvent) {
@@ -131,17 +134,25 @@ function handleModifierShortcutCopy(event: MouseEvent) {
     return false;
   }
 
-  void copyCheckoutConfigurationValue(resolveCheckoutCopyValue(event));
+  // A modifier click outside a checkout element is normal browsing, so it gives no feedback.
+  const copyTarget = resolveCopyTarget(event);
+  if (copyTarget) {
+    void copyCheckoutConfiguration(copyTarget);
+  }
   return true;
 }
 
 function copyLatestCheckoutConfiguration() {
-  void copyCheckoutConfigurationValue(latestContextMenuCopyValue);
+  if (!latestContextMenuCopyTarget) {
+    showToast("Right-click inside a checkout to copy its configuration", "error");
+    return;
+  }
+
+  void copyCheckoutConfiguration(latestContextMenuCopyTarget);
 }
 
 export {
   copyLatestCheckoutConfiguration,
   handleModifierShortcutCopy,
   rememberContextMenuCheckoutConfiguration,
-  resolveCheckoutCopyValue,
 };
