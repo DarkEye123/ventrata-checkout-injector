@@ -5,5 +5,6 @@ interface Window {
   };
   VentrataInjector?: {
     contentScriptInjected: boolean;
+    checkoutPresenceObserver?: MutationObserver;
   };
 }
